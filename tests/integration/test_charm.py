@@ -58,6 +58,8 @@ def test_build_and_deploy(juju: jubilant.Juju, charm: Path) -> None:
         DB_APP,
         channel=DB_CHANNEL,
         trust=True,
+        # TODO: remove force=True once postgresql-k8s officially supports Juju 4.0
+        force=True,
     )
 
     juju.deploy(
