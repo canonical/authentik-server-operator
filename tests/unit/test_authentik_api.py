@@ -96,6 +96,7 @@ def test_ambiguous_provider_create_recovers_by_exact_name_without_second_post() 
         authorization_flow="authorization",
         invalidation_flow="invalidation",
         property_mappings=["openid-pk"],
+        signing_key="signing-pk",
     )
 
     assert provider_pk == 42
@@ -297,6 +298,7 @@ def test_create_and_update_oauth_provider_payload_formatting(
         authorization_flow="auth-flow",
         invalidation_flow="inv-flow",
         property_mappings=["pm-1"],
+        signing_key="signing-pk",
         grant_types=grant_types,
     )
 
@@ -316,9 +318,92 @@ def test_create_and_update_oauth_provider_payload_formatting(
         authorization_flow="auth-flow",
         invalidation_flow="inv-flow",
         property_mappings=["pm-1"],
+        signing_key="signing-pk",
         grant_types=grant_types,
     )
 
     update_payload = api.session.request.call_args.kwargs["json"]
     assert update_payload["redirect_uris"] == expected_redirect_uris
     assert update_payload["grant_types"] == expected_grant_types
+
+
+def test_get_signing_key_uuid_prefers_default_self_signed() -> None:
+    api = AuthentikAPI("token")
+    api.session.request = MagicMock(
+        return_value=response(
+            200,
+            '{"results": ['
+            '{"pk": "other-pk", "name": "custom-cert", "key_type": "rsa", "private_key_available": true},'
+            '{"pk": "default-pk", "name": "authentik Self-signed Certificate", "key_type": "rsa", "private_key_available": true}'
+            "]}",
+        )
+    )
+
+    assert api.get_signing_key_uuid() == "default-pk"
+    assert api.session.request.call_args.kwargs["params"]["has_key"] == "true"
+    assert api.session.request.call_args.kwargs["params"]["key_type"] == "rsa"
+
+
+def test_get_signing_key_uuid_falls_back_to_first_rsa_with_private_key() -> None:
+    api = AuthentikAPI("token")
+    api.session.request = MagicMock(
+        return_value=response(
+            200,
+            '{"results": ['
+            '{"pk": "ca-only-pk", "name": "ca-only", "key_type": "rsa", "private_key_available": false},'
+            '{"pk": "ec-pk", "name": "ec-cert", "key_type": "ec", "private_key_available": true},'
+            '{"pk": "custom-pk", "name": "custom-cert", "key_type": "rsa", "private_key_available": true}'
+            "]}",
+        )
+    )
+
+    assert api.get_signing_key_uuid() == "custom-pk"
+
+
+def test_get_signing_key_uuid_raises_when_no_usable_rsa_keypair_exists() -> None:
+    api = AuthentikAPI("token")
+    api.session.request = MagicMock(
+        return_value=response(
+            200,
+            '{"results": ['
+            '{"pk": "ca-only-pk", "name": "ca-only", "key_type": "rsa", "private_key_available": false},'
+            '{"pk": "ec-pk", "name": "ec-cert", "key_type": "ec", "private_key_available": true}'
+            "]}",
+        )
+    )
+
+    with pytest.raises(AuthentikNotFoundError):
+        api.get_signing_key_uuid()
+
+
+def test_create_and_update_oauth_provider_include_signing_key() -> None:
+    api = AuthentikAPI("token")
+    api.session.request = MagicMock(
+        side_effect=[response(201, '{"pk": 77}'), response(200, '{"pk": 77}')]
+    )
+
+    pk = api.create_oauth_provider(
+        name="provider",
+        client_id="cid",
+        client_secret="csec",
+        redirect_uris="https://app.example/cb",
+        authorization_flow="auth-flow",
+        invalidation_flow="inval-flow",
+        property_mappings=["pm-1"],
+        signing_key="signing-pk",
+    )
+    assert pk == 77
+    assert api.session.request.call_args_list[0].kwargs["json"]["signing_key"] == "signing-pk"
+
+    api.update_oauth_provider(
+        provider_pk=77,
+        name="provider",
+        client_id="cid",
+        client_secret="csec",
+        redirect_uris="https://app.example/cb",
+        authorization_flow="auth-flow",
+        invalidation_flow="inval-flow",
+        property_mappings=["pm-1"],
+        signing_key="signing-pk",
+    )
+    assert api.session.request.call_args_list[1].kwargs["json"]["signing_key"] == "signing-pk"
