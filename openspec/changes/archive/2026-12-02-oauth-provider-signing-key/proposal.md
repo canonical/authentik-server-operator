@@ -9,7 +9,7 @@ OAuth2 providers created by `authentik-server-operator` omit `signing_key` when 
 - Resolve a default asymmetric signing keypair UUID from the Authentik certificate keypairs API in `src/authentik_api.py`.
 - Include `signing_key` in the OAuth2 provider create and update payloads in `src/authentik_api.py`.
 - Cache the resolved signing keypair UUID in peer data and include it in the relation configuration hash in `src/oauth.py`.
-- Bump `OAUTH_CACHE_SCHEMA_VERSION` and add the signing-key peer cache key in `src/constants.py` so existing providers receive the signing key on reconciliation.
+- Add `SIGNING_KEY_CACHE_PEER_KEY` in `src/constants.py` so existing providers receive the signing key when `config_hash` changes on reconciliation.
 
 ## Capabilities
 
@@ -30,4 +30,4 @@ OAuth2 providers created by `authentik-server-operator` omit `signing_key` when 
 ## Impact
 
 - Affected code: `src/authentik_api.py`, `src/oauth.py`, `src/constants.py`, `tests/unit/test_authentik_api.py`, `tests/unit/test_oauth.py`.
-- Upgrade behavior: Bumping `OAUTH_CACHE_SCHEMA_VERSION` triggers a one-time update of existing managed OAuth2 providers to attach the default signing key.
+- Upgrade behavior: Including `signing_key` in `config_hash` invalidates existing cached entries and triggers a one-time update of existing managed OAuth2 providers to attach the default signing key.
