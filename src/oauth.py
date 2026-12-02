@@ -18,6 +18,7 @@ from constants import (
     OAUTH_MODEL_UUID_HASH_LENGTH,
     OAUTH_RELATION_NAME,
     OAUTH_SYNC_CACHE_PEER_KEY,
+    SIGNING_KEY_CACHE_PEER_KEY,
 )
 from exceptions import (
     AuthentikConflictError,
@@ -67,17 +68,23 @@ class OauthReconciler:
         if not invalidation_flow:
             invalidation_flow = self._api.get_invalidation_flow_uuid()
             self._peer_data.set_string(INVALIDATION_FLOW_CACHE_PEER_KEY, invalidation_flow)
+        signing_key = self._peer_data.get_string(SIGNING_KEY_CACHE_PEER_KEY)
+        if not signing_key:
+            signing_key = self._api.get_signing_key_uuid()
+            self._peer_data.set_string(SIGNING_KEY_CACHE_PEER_KEY, signing_key)
 
         try:
             for relation_id in sorted(active_relation_ids):
                 relation = self._charm.model.get_relation(OAUTH_RELATION_NAME, relation_id)
                 if relation:
-                    self._sync_relation(relation, authorization_flow, invalidation_flow)
+                    self._sync_relation(
+                        relation, authorization_flow, invalidation_flow, signing_key
+                    )
         except (AuthentikRequestValidationError, AuthentikNotFoundError):
-            # A cached flow UUID can go stale if an operator recreates the flow in
-            # Authentik, making every provider write fail; drop the flow caches so the
-            # next reconcile re-resolves them.
-            self._invalidate_flow_caches()
+            # Cached flow or signing key UUIDs can go stale if an operator recreates
+            # them in Authentik, making every provider write fail; drop the resolved
+            # caches so the next reconcile re-resolves them.
+            self._invalidate_resolved_caches()
             raise
 
         self.garbage_collect(active_relation_ids)
@@ -94,10 +101,11 @@ class OauthReconciler:
     def _save_cache(self, cache: dict) -> None:
         self._peer_data[OAUTH_SYNC_CACHE_PEER_KEY] = cache
 
-    def _invalidate_flow_caches(self) -> None:
-        """Clear the cached authorization/invalidation flow UUIDs so they re-resolve."""
+    def _invalidate_resolved_caches(self) -> None:
+        """Clear cached flow and signing key UUIDs so they re-resolve."""
         self._peer_data.set_string(AUTHORIZATION_FLOW_CACHE_PEER_KEY, "")
         self._peer_data.set_string(INVALIDATION_FLOW_CACHE_PEER_KEY, "")
+        self._peer_data.set_string(SIGNING_KEY_CACHE_PEER_KEY, "")
 
     def _publish_provider_info(
         self, relation: "ops.Relation", slug: str, scopes: list[str]
@@ -118,6 +126,7 @@ class OauthReconciler:
         relation: "ops.Relation",
         authorization_flow: str,
         invalidation_flow: str,
+        signing_key: str,
     ) -> None:
         if not relation.app:
             logger.info("Remote application is not ready for relation %s", relation.id)
@@ -159,7 +168,7 @@ class OauthReconciler:
         grant_types_key = ",".join(sorted(set(grant_types)))
         config = (
             f"{redirect_uris_key}:{authorization_flow}:{invalidation_flow}:"
-            f"{scope_key}:{grant_types_key}"
+            f"{signing_key}:{scope_key}:{grant_types_key}"
         )
         config_hash = hashlib.sha256(config.encode("utf-8")).hexdigest()
         if (
@@ -186,6 +195,7 @@ class OauthReconciler:
             redirect_uris,
             authorization_flow,
             invalidation_flow,
+            signing_key,
             property_mappings,
             grant_types=grant_types,
         )
@@ -236,6 +246,7 @@ class OauthReconciler:
         redirect_uris: list[str],
         authorization_flow: str,
         invalidation_flow: str,
+        signing_key: str,
         property_mappings: list[str],
         grant_types: list[str] | None = None,
     ) -> tuple[str, int]:
@@ -302,6 +313,7 @@ class OauthReconciler:
                             redirect_uris=redirect_uris,
                             authorization_flow=authorization_flow,
                             invalidation_flow=invalidation_flow,
+                            signing_key=signing_key,
                             property_mappings=property_mappings,
                             grant_types=grant_types,
                         )
@@ -319,6 +331,7 @@ class OauthReconciler:
                 redirect_uris=redirect_uris,
                 authorization_flow=authorization_flow,
                 invalidation_flow=invalidation_flow,
+                signing_key=signing_key,
                 property_mappings=property_mappings,
                 grant_types=grant_types,
             )

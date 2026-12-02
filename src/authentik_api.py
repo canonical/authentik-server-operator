@@ -202,6 +202,28 @@ class AuthentikAPI:
         """Retrieve the default provider invalidation flow UUID."""
         return self._get_flow_uuid("default-provider-invalidation-flow")
 
+    def get_signing_key_uuid(self) -> str:
+        """Retrieve the RSA signing certificate keypair UUID from Authentik."""
+        url = f"{self.base_url}/api/v3/crypto/certificatekeypairs/"
+        # `has_key` and `key_type` are CertificateKeyPairFilter query parameters; the
+        # serializer emits `private_key_available`, never `has_key`, so filter on that
+        # and re-check `key_type` in case the server ignores the filter parameter.
+        keypairs = [
+            kp
+            for kp in self._get_paginated(url, params={"has_key": "true", "key_type": "rsa"})
+            if kp.get("private_key_available") is True
+            and kp.get("key_type") == "rsa"
+            and kp.get("pk")
+        ]
+        for kp in keypairs:
+            if kp.get("name") == "authentik Self-signed Certificate":
+                return str(kp["pk"])
+        if keypairs:
+            return str(keypairs[0]["pk"])
+        raise AuthentikNotFoundError(
+            "No Authentik RSA certificate keypair with a private key was found"
+        )
+
     def get_property_mappings(self, scopes: list[str]) -> list[str]:
         """Resolve every requested OIDC scope by its explicit scope name.
 
@@ -288,9 +310,10 @@ class AuthentikAPI:
         authorization_flow: str,
         invalidation_flow: str,
         property_mappings: list[str],
-        grant_types: list[str] | None,
+        signing_key: str,
+        grant_types: list[str] | None = None,
     ) -> dict:
-        return {
+        payload: dict = {
             "name": name,
             "client_id": client_id,
             "client_secret": client_secret,
@@ -298,12 +321,14 @@ class AuthentikAPI:
             "authorization_flow": authorization_flow,
             "invalidation_flow": invalidation_flow,
             "property_mappings": property_mappings,
+            "signing_key": signing_key,
             "grant_types": (
                 grant_types
                 if grant_types is not None
                 else ["authorization_code", "refresh_token", "client_credentials"]
             ),
         }
+        return payload
 
     def create_oauth_provider(
         self,
@@ -314,6 +339,7 @@ class AuthentikAPI:
         authorization_flow: str,
         invalidation_flow: str,
         property_mappings: list[str],
+        signing_key: str,
         grant_types: list[str] | None = None,
     ) -> int:
         """Create a provider, recovering an ambiguous result by exact name."""
@@ -326,7 +352,8 @@ class AuthentikAPI:
             authorization_flow,
             invalidation_flow,
             property_mappings,
-            grant_types,
+            grant_types=grant_types,
+            signing_key=signing_key,
         )
         try:
             response = self._request("POST", url, retry=False, json=payload)
@@ -352,6 +379,7 @@ class AuthentikAPI:
         authorization_flow: str,
         invalidation_flow: str,
         property_mappings: list[str],
+        signing_key: str,
         grant_types: list[str] | None = None,
     ) -> bool:
         """Update an existing OAuth provider."""
@@ -364,7 +392,8 @@ class AuthentikAPI:
             authorization_flow,
             invalidation_flow,
             property_mappings,
-            grant_types,
+            grant_types=grant_types,
+            signing_key=signing_key,
         )
         self._request("PUT", url, json=payload)
         return True

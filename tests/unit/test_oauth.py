@@ -16,9 +16,11 @@ from constants import (
     AUTHORIZATION_FLOW_CACHE_PEER_KEY,
     INVALIDATION_FLOW_CACHE_PEER_KEY,
     OAUTH_RELATION_NAME,
+    SIGNING_KEY_CACHE_PEER_KEY,
 )
 from exceptions import (
     AuthentikConflictError,
+    AuthentikNotFoundError,
     AuthentikRequestValidationError,
     AuthentikTransientError,
 )
@@ -35,6 +37,7 @@ def mock_authentik_api(mocker: MockerFixture):
     mock_api_instance.is_service_available = True
     mock_api_instance.get_authorization_flow_uuid.return_value = "test-flow-uuid"
     mock_api_instance.get_invalidation_flow_uuid.return_value = "test-invalidation-flow-uuid"
+    mock_api_instance.get_signing_key_uuid.return_value = "test-signing-key-uuid"
     mock_api_instance.get_property_mappings.return_value = ["mapping-1", "mapping-2"]
     mock_api_instance.get_application.return_value = None  # Default to not existing yet
     mock_api_instance.get_oauth_provider.return_value = {"pk": 123}
@@ -448,7 +451,7 @@ def test_oauth_relation_reconcile_uses_cache(
 
     config_str = (
         "https://client.example.com/oauth/callback:test-flow-uuid:"
-        "test-invalidation-flow-uuid:email,openid:authorization_code"
+        "test-invalidation-flow-uuid:test-signing-key-uuid:email,openid:authorization_code"
     )
     config_hash = hashlib.sha256(config_str.encode("utf-8")).hexdigest()
 
@@ -467,6 +470,7 @@ def test_oauth_relation_reconcile_uses_cache(
             }),
             "authorization_flow_cache": "test-flow-uuid",
             "invalidation_flow_cache": "test-invalidation-flow-uuid",
+            "signing_key_cache": "test-signing-key-uuid",
         },
     )
 
@@ -493,6 +497,7 @@ def test_oauth_relation_reconcile_uses_cache(
     # API calls should NOT be made since it's cached and fully in sync!
     mock_authentik_api.get_authorization_flow_uuid.assert_not_called()
     mock_authentik_api.get_invalidation_flow_uuid.assert_not_called()
+    mock_authentik_api.get_signing_key_uuid.assert_not_called()
     mock_authentik_api.get_property_mappings.assert_not_called()
     mock_authentik_api.create_oauth_provider.assert_not_called()
     mock_authentik_api.update_oauth_provider.assert_not_called()
@@ -606,6 +611,7 @@ def sync_objects(
         ["https://client.test/callback"],
         "authorization-flow",
         "invalidation-flow",
+        "signing-key",
         ["openid-mapping"],
     )
 
@@ -803,14 +809,15 @@ def test_stale_cached_provider_is_rediscovered_after_external_deletion(
     assert peer.data["oauth_sync_cache"]["7"]["provider_pk"] == 456
 
 
-def test_reconcile_invalidates_flow_cache_when_a_sync_hits_a_stale_flow(
+def test_reconcile_invalidates_resolved_caches_on_request_validation_error(
     mocker: MockerFixture,
 ) -> None:
-    """A stale cached flow UUID (flow recreated in Authentik) is dropped so it re-resolves."""
+    """A stale cached UUID (flow recreated in Authentik) is dropped so it re-resolves."""
     api = MagicMock()
     peer = FakePeerData()
     peer.set_string(AUTHORIZATION_FLOW_CACHE_PEER_KEY, "stale-auth-flow")
     peer.set_string(INVALIDATION_FLOW_CACHE_PEER_KEY, "stale-inval-flow")
+    peer.set_string(SIGNING_KEY_CACHE_PEER_KEY, "stale-signing-key")
     reconciler = make_reconciler(mocker, api, peer)
     reconciler._charm.unit.is_leader.return_value = True
     reconciler._charm.model.get_relation.return_value = relation()
@@ -823,7 +830,64 @@ def test_reconcile_invalidates_flow_cache_when_a_sync_hits_a_stale_flow(
 
     assert peer.get_string(AUTHORIZATION_FLOW_CACHE_PEER_KEY) == ""
     assert peer.get_string(INVALIDATION_FLOW_CACHE_PEER_KEY) == ""
+    assert peer.get_string(SIGNING_KEY_CACHE_PEER_KEY) == ""
     api.get_authorization_flow_uuid.assert_not_called()
+
+
+def test_reconcile_invalidates_resolved_caches_on_not_found(
+    mocker: MockerFixture,
+) -> None:
+    """A not-found during provider sync drops the resolved caches so they re-resolve."""
+    api = MagicMock()
+    peer = FakePeerData()
+    peer.set_string(AUTHORIZATION_FLOW_CACHE_PEER_KEY, "stale-auth-flow")
+    peer.set_string(INVALIDATION_FLOW_CACHE_PEER_KEY, "stale-inval-flow")
+    peer.set_string(SIGNING_KEY_CACHE_PEER_KEY, "stale-signing-key")
+    reconciler = make_reconciler(mocker, api, peer)
+    reconciler._charm.unit.is_leader.return_value = True
+    reconciler._charm.model.get_relation.return_value = relation()
+    mocker.patch.object(
+        reconciler, "_sync_relation", side_effect=AuthentikNotFoundError("stale signing key")
+    )
+
+    with pytest.raises(AuthentikNotFoundError, match="stale signing key"):
+        reconciler.reconcile({7})
+
+    assert peer.get_string(AUTHORIZATION_FLOW_CACHE_PEER_KEY) == ""
+    assert peer.get_string(INVALIDATION_FLOW_CACHE_PEER_KEY) == ""
+    assert peer.get_string(SIGNING_KEY_CACHE_PEER_KEY) == ""
+
+
+def test_reconcile_raises_when_no_signing_keypair_exists(mocker: MockerFixture) -> None:
+    """Reconcile fails loudly when Authentik has no usable RSA signing keypair."""
+    api = MagicMock()
+    api.get_signing_key_uuid.side_effect = AuthentikNotFoundError("no RSA keypair")
+    peer = FakePeerData()
+    peer.set_string(AUTHORIZATION_FLOW_CACHE_PEER_KEY, "auth-flow")
+    peer.set_string(INVALIDATION_FLOW_CACHE_PEER_KEY, "inval-flow")
+    reconciler = make_reconciler(mocker, api, peer)
+    reconciler._charm.unit.is_leader.return_value = True
+
+    with pytest.raises(AuthentikNotFoundError, match="no RSA keypair"):
+        reconciler.reconcile({7})
+
+    assert not peer.get_string(SIGNING_KEY_CACHE_PEER_KEY)
+    api.get_property_mappings.assert_not_called()
+
+
+def test_created_provider_receives_resolved_signing_key(mocker: MockerFixture) -> None:
+    """A newly created OAuth2 provider is assigned the resolved signing key."""
+    api = MagicMock()
+    api.get_application.side_effect = [None, None]
+    api.find_oauth_provider.return_value = None
+    api.create_oauth_provider.return_value = 123
+    peer = FakePeerData()
+    reconciler = make_reconciler(mocker, api, peer)
+
+    sync_objects(reconciler, relation(), {})
+
+    api.create_oauth_provider.assert_called_once()
+    assert api.create_oauth_provider.call_args.kwargs["signing_key"] == "signing-key"
 
 
 def test_oauth_client_without_redirect_uri_when_authorization_code_not_requested(
@@ -1003,3 +1067,84 @@ def test_oauth_multiple_redirect_uris_and_canonical_cache(
 
     mock_authentik_api.create_oauth_provider.assert_not_called()
     mock_authentik_api.update_oauth_provider.assert_not_called()
+
+
+def test_oauth_provider_receives_signing_key_when_config_hash_predates_it(
+    context,
+    db_relation,
+    cluster_relation,
+    traefik_route_relation,
+    authentik_secrets,
+    all_satisfied_conditions,
+    mock_authentik_api,
+    mocker,
+) -> None:
+    """A cache entry hashed before signing-key assignment re-syncs to attach signing_key."""
+    oauth_relation = testing.Relation(
+        endpoint="oauth",
+        interface="oauth",
+        remote_app_name="client-app",
+        remote_app_data={
+            "redirect_uri": "https://client.example.com/oauth/callback",
+            "scope": "openid email",
+            "grant_types": json.dumps(["authorization_code"]),
+            "token_endpoint_auth_method": "client_secret_basic",
+            "audience": json.dumps([]),
+        },
+    )
+    old_config = (
+        "https://client.example.com/oauth/callback:test-flow-uuid:"
+        "test-invalidation-flow-uuid:email,openid:authorization_code"
+    )
+    old_hash = hashlib.sha256(old_config.encode("utf-8")).hexdigest()
+    peer_relation = testing.PeerRelation(
+        endpoint="authentik-peers",
+        interface="authentik_peers",
+        local_app_data={
+            "secrets_id": authentik_secrets.id,
+            "oauth_sync_cache": json.dumps({
+                str(oauth_relation.id): {
+                    "schema_version": 2,
+                    "config_hash": old_hash,
+                    "provider_pk": 123,
+                    "slug": f"client-app-{oauth_relation.id}",
+                }
+            }),
+            "authorization_flow_cache": "test-flow-uuid",
+            "invalidation_flow_cache": "test-invalidation-flow-uuid",
+        },
+    )
+    state = create_state(
+        leader=True,
+        relations=[
+            db_relation,
+            peer_relation,
+            cluster_relation,
+            oauth_relation,
+            traefik_route_relation,
+        ],
+        secrets=[authentik_secrets],
+    )
+    mocker.patch(
+        "charm.AuthentikServerCharm._get_or_generate_credentials",
+        return_value=("test-client-id", "test-secret", False),
+    )
+
+    out = context.run(context.on.relation_changed(oauth_relation), state)
+
+    mock_authentik_api.get_signing_key_uuid.assert_called_once()
+    assert (
+        mock_authentik_api.update_oauth_provider.call_args.kwargs["signing_key"]
+        == "test-signing-key-uuid"
+    )
+    out_peer = out.get_relation(peer_relation.id)
+    assert out_peer.local_app_data["signing_key_cache"] == "test-signing-key-uuid"
+    new_config = (
+        "https://client.example.com/oauth/callback:test-flow-uuid:"
+        "test-invalidation-flow-uuid:test-signing-key-uuid:email,openid:authorization_code"
+    )
+    new_hash = hashlib.sha256(new_config.encode("utf-8")).hexdigest()
+    out_entry = json.loads(out_peer.local_app_data["oauth_sync_cache"])[str(oauth_relation.id)]
+    assert out_entry["schema_version"] == 2
+    assert out_entry["config_hash"] == new_hash
+    assert out_entry["config_hash"] != old_hash
