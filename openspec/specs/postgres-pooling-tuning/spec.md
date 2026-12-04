@@ -1,7 +1,8 @@
 # postgres-pooling-tuning Specification
 
 ## Purpose
-TBD - created by archiving change add-postgres-pooling-configs. Update Purpose after archive.
+
+Defines the PostgreSQL connection pooling and health-check configuration options exposed by the Authentik Server charm and their mapping to workload environment variables.
 ## Requirements
 ### Requirement: Expose PostgreSQL pooling and health check configurations
 The charm SHALL expose `postgresql_disable_server_side_cursors` (boolean), `postgresql_conn_health_checks` (boolean), and `postgresql_conn_max_age` (integer) configurations in `charmcraft.yaml`.
