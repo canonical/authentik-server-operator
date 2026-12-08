@@ -58,6 +58,8 @@ def test_build_and_deploy(juju: jubilant.Juju, charm: Path) -> None:
         DB_APP,
         channel=DB_CHANNEL,
         trust=True,
+        # TODO: remove force=True once postgresql-k8s officially supports Juju 4.0
+        force=True,
     )
 
     juju.deploy(
@@ -205,7 +207,10 @@ def test_remove_integration(
     """Test removing and re-adding integration."""
     with remove_integration(juju, remote_app_name, integration_name):
         juju.wait(
-            ready=is_status(APP_NAME),
+            ready=and_(
+                is_status(APP_NAME),
+                lambda s: jubilant.all_agents_idle(s, APP_NAME, remote_app_name),
+            ),
             error=any_error(APP_NAME),
             timeout=10 * 60,
         )
