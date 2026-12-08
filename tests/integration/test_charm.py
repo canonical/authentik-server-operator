@@ -207,7 +207,10 @@ def test_remove_integration(
     """Test removing and re-adding integration."""
     with remove_integration(juju, remote_app_name, integration_name):
         juju.wait(
-            ready=is_status(APP_NAME),
+            ready=and_(
+                is_status(APP_NAME),
+                lambda s: jubilant.all_agents_idle(s, APP_NAME, remote_app_name),
+            ),
             error=any_error(APP_NAME),
             timeout=10 * 60,
         )
