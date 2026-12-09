@@ -22,5 +22,5 @@ jobs:
       node-size: medium
       pytest-model-option: '--juju-model'
       juju-model-name: 'testing'
-      juju-channels: '["3.6/stable", "4.0/stable"]'
+      juju-channels: '["3.6/stable", "4/stable"]'
       filters: '["**", "!openspec/**", "!terraform/**"]'
