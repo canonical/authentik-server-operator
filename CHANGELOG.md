@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.4.1](https://github.com/canonical/authentik-server-operator/compare/v1.4.0...v1.4.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **deps:** update dependency cosl to ~=1.12.1 ([258c481](https://github.com/canonical/authentik-server-operator/commit/258c48156abee5a25e69841b45bcff857ef85838))
+* **deps:** update dependency cosl to ~=1.12.1 ([#137](https://github.com/canonical/authentik-server-operator/issues/137)) ([0cb9162](https://github.com/canonical/authentik-server-operator/commit/0cb9162b68b41f03e8bcf50964d3b13275ca6b16))
+* **deps:** update dependency ops-scenario to &lt;8.10.1 ([3ae152c](https://github.com/canonical/authentik-server-operator/commit/3ae152c414ffaf200a873604948e0580cd7dcbe1))
+* **deps:** update dependency ops-scenario to &lt;8.10.1 ([#133](https://github.com/canonical/authentik-server-operator/issues/133)) ([555da58](https://github.com/canonical/authentik-server-operator/commit/555da58320fb439a01982a34c824aeda53d69683))
+* **deps:** update dependency ops-scenario to &lt;8.10.2 ([d5c666f](https://github.com/canonical/authentik-server-operator/commit/d5c666f10f1fdee8c56b19e464a522e0d372116e))
+* **deps:** update dependency ops-scenario to &lt;8.10.2 ([#141](https://github.com/canonical/authentik-server-operator/issues/141)) ([7c9bbe7](https://github.com/canonical/authentik-server-operator/commit/7c9bbe75d81a5f9114a20d54a6d3bc3febf30d9f))
+* **deps:** update dependency ops-scenario to &lt;8.11.1 ([92b1f38](https://github.com/canonical/authentik-server-operator/commit/92b1f38267755e797da922531d6961585edcd974))
+* **deps:** update dependency ops-scenario to &lt;8.11.1 ([#149](https://github.com/canonical/authentik-server-operator/issues/149)) ([6c61363](https://github.com/canonical/authentik-server-operator/commit/6c61363acb2ecf0ba91683aaab919f12b602719c))
+* **oauth:** assign default signing key to OAuth2 providers ([2d4b2d8](https://github.com/canonical/authentik-server-operator/commit/2d4b2d83df0223e66ac814f526fbf367b39d2e93)), closes [#138](https://github.com/canonical/authentik-server-operator/issues/138)
+
 ## [1.4.0](https://github.com/canonical/authentik-server-operator/compare/v1.3.0...v1.4.0) (2026-10-22)
 
 
